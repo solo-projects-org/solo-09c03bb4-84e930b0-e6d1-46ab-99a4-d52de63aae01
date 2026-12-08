@@ -2,30 +2,32 @@
 {% block title %}按键查询 · {{ station.name }}{% endblock %}
 {% block content %}
 <h1>按键查询 · {{ station.name }}</h1>
-<p class="lead">可选用生效键或任一已退役键查询原行；待核行默认不进入供数范围，可勾选一并查看。</p>
+<p class="lead">可选用生效键或任一已退役键查询原行；键列按<b>现用列名</b>显示，
+  改名前打开的旧表单仍可用原字段名提交。待核行默认不进入供数范围，可勾选一并查看。</p>
 
 <form class="card form" method="post" action="{{ url_for('query', station_id=station.id) }}">
   <label>键组
     <select name="keyset_id">
       {% for ks in keysets %}
         <option value="{{ ks.id }}" {% if selected and ks.id == selected.id %}selected{% endif %}>
-          #{{ ks.id }} {{ {'active': '生效', 'proposed': '候选', 'retired': '已退役'}[ks.status] }} · {{ ks.columns|join(' + ') }}
+          #{{ ks.id }} {{ {'active': '生效', 'proposed': '候选', 'retired': '已退役'}[ks.status] }} · {{ ks.columns|curcols(station.id)|join(' + ') }}
         </option>
       {% endfor %}
     </select>
   </label>
-  {% if selected %}
-    {% for column in selected.columns %}
-      <label>{{ column }} <input name="k_{{ column }}" value="{{ values.get(column, '') }}" required></label>
-    {% endfor %}
-  {% endif %}
+  {% for field in fields %}
+    <label>{{ field.current }}
+      <input name="k_{{ field.current }}" value="{{ values.get(field.current, '') }}" required>
+    </label>
+  {% endfor %}
   <label class="check">
     <input type="checkbox" name="include_pending" value="1" {% if include_pending %}checked{% endif %}>
     查询范围包含待核行
   </label>
   <button type="submit">查询</button>
 </form>
-<p class="muted">切换键组后请输入该键组要求的全部列值，再点“查询”。</p>
+<p class="muted">切换键组后请输入该键组要求的全部列值，再点“查询”。
+  若页面是改名前打开的，直接用原字段输入框提交也能查到同一批原行。</p>
 
 {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
 
@@ -33,13 +35,13 @@
   <h2>结果（{{ matches|length }} 行）</h2>
   {% if matches %}
   <table>
-    <thead><tr><th>批</th><th>行号</th>{% for column in selected.columns %}<th>{{ column }}</th>{% endfor %}<th>状态</th></tr></thead>
+    <thead><tr><th>批</th><th>行号</th>{% for field in fields %}<th>{{ field.current }}</th>{% endfor %}<th>状态</th></tr></thead>
     <tbody>
     {% for record in matches %}
       <tr>
         <td><code>{{ record.batch_id }}</code></td>
         <td>{{ record.line_no }}</td>
-        {% for column in selected.columns %}<td>{{ record.data.get(column) or '（空）' }}</td>{% endfor %}
+        {% for field in fields %}<td>{{ record.view.get(field.current) or '（空）' }}</td>{% endfor %}
         <td><span class="badge {{ record.status }}">{{ '在库' if record.status == 'released' else '待核' }}</span></td>
       </tr>
     {% endfor %}
@@ -51,6 +53,6 @@
 {% endif %}
 
 {% if selected and selected.status == 'retired' %}
-<p class="muted">该键已退役但保留可查；新批按新的生效键收批。</p>
+<p class="muted">该键已退役但保留可查；新批按新的生效键收批。键列名已随列改名显示为现用名，字段身份不变。</p>
 {% endif %}
 {% endblock %}

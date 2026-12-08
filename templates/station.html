@@ -2,19 +2,22 @@
 {% block title %}{{ station.name }}{% endblock %}
 {% block content %}
 <h1>{{ station.name }}</h1>
-<p class="muted">表头：{{ station.headers|join('、') }}</p>
+<p class="muted">现用表头（{{ station.headers|length }} 列，顺序固定）：
+  {% for h in station.headers %}<code>{{ loop.index }}. {{ h }}</code>{% if not loop.last %} · {% endif %}{% endfor %}
+  <a href="#rename">列名改名</a>
+</p>
 
 <div class="stats">
   <div class="card">
     <h3>生效键</h3>
-    {% if active %}<code>{{ active.columns|join(' + ') }}</code>
+    {% if active %}<code>{{ active.columns|curcols(station.id)|join(' + ') }}</code>
       <p class="muted">自 {{ active.activated_at }}</p>
     {% else %}<em>未定（所有批次待核）</em>{% endif %}
     <p><a class="button" href="{{ url_for('key_lab', station_id=station.id) }}">打开定键工作台</a></p>
   </div>
   <div class="card">
     <h3>候选键</h3>
-    {% if proposed %}<code>{{ proposed.columns|join(' + ') }}</code>
+    {% if proposed %}<code>{{ proposed.columns|curcols(station.id)|join(' + ') }}</code>
       <p class="muted">待验数切换；此期间仍按原键查询与收批。</p>
     {% else %}<p class="muted">无</p>{% endif %}
   </div>
@@ -25,12 +28,52 @@
   </div>
 </div>
 
+<section class="card" id="rename">
+  <h2 style="margin-top:.2rem">列名统一 · 改名入口（一次改一列）</h2>
+  <p class="muted">施工单位旧模板还会用一段时间：改名只更换列的显示名并发布一版新表头，
+    列的身份与顺序不变。上传 CSV 时，<b>列名和顺序须完整匹配本站曾生效的任一版表头</b>，
+    旧模板与新模板按同一套字段收批。同一列可以改回自己的曾用名；
+    新名字正被其他列使用、或属于其他列的曾用名时会被拒绝。
+    改名是元数据事务，不重写明细，站点有数万行时收批与改单照常；
+    改名失败则沿用原表头，期间已提交的批次和改动都保留。</p>
+  <form class="form rename-form" method="post"
+        action="{{ url_for('rename_column', station_id=station.id) }}">
+    <div class="rename-row">
+      <label>要改的列
+        <select name="column" required>
+          {% for h in station.headers %}<option value="{{ h }}">{{ loop.index }}. {{ h }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>新列名 <input name="new_name" required maxlength="64"
+             placeholder="例：验收时间（统一列名）"></label>
+      <label class="rename-note">说明（可选） <input name="note" placeholder="例：与集团统一表头对齐"></label>
+      <button type="submit">改这一列名</button>
+    </div>
+  </form>
+  <h3>本站曾生效的表头版本</h3>
+  <table>
+    <thead><tr><th>版本</th><th>表头（按顺序）</th><th>类型 / 说明</th><th>生效时间</th></tr></thead>
+    <tbody>
+    {% for v in header_versions %}
+      <tr {% if v.version_no == header_versions[0].version_no %}class="current-version"{% endif %}>
+        <td><code>v{{ v.version_no }}</code>{% if v.version_no == header_versions[0].version_no %} <span class="badge released">现用</span>{% endif %}</td>
+        <td class="small">{% for h in v.headers %}<code>{{ h }}</code>{% if not loop.last %} → {% endif %}{% endfor %}</td>
+        <td class="small">{{ '建站初版' if v.kind == 'initial' else '改名' }}{% if v.note %}：{{ v.note }}{% endif %}</td>
+        <td class="small">{{ v.created_at }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="4" class="muted">尚无表头版本</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
 <h2>导入批次</h2>
 <form class="card form" method="post" enctype="multipart/form-data"
       action="{{ url_for('import_batch', station_id=station.id) }}">
   <label>CSV 文件 <input type="file" name="file" accept=".csv,text/csv" required></label>
   <label>批号（留空自动生成） <input name="batch_id" placeholder="例：2026-03-08-复测"></label>
-  <p class="muted">首行表头须与站点表头一致；缺失列按空值处理。</p>
+  <p class="muted">首行须与本站<b>任一曾生效表头版本</b>的列名和顺序逐列一致（新旧模板均可）；不匹配整文件拒收。</p>
   <button type="submit">导入并判定</button>
 </form>
 
@@ -60,7 +103,8 @@
   {% for ks in keysets %}
     <tr>
       <td>{{ ks.id }}</td>
-      <td><code>{{ ks.columns|join(' + ') }}</code></td>
+      <td><code>{{ ks.columns|curcols(station.id)|join(' + ') }}</code>
+          <span class="small muted">（建键时：{{ ks.columns|join(' + ') }}）</span></td>
       <td>{{ {'active': '生效', 'proposed': '候选', 'retired': '已退役'}[ks.status] }}</td>
       <td class="small">{{ ks.note or '—' }}</td>
       <td class="small">{{ ks.created_at }}</td>

@@ -38,7 +38,7 @@
       <td>{{ record.line_no }}</td>
       <td><span class="badge {{ record.status }}">{{ '在库' if record.status == 'released' else '待核' }}</span></td>
       {% for column in station.headers %}
-        <td>{% if record.data.get(column) is none %}<span class="missing">（空）</span>{% else %}{{ record.data.get(column) }}{% endif %}</td>
+        <td>{% if record.view.get(column) is none %}<span class="missing">（空）</span>{% else %}{{ record.view.get(column) }}{% endif %}</td>
       {% endfor %}
       <td>
         <form method="post" action="{{ url_for('edit_row', station_id=station.id, row_id=record.id) }}" class="inline edit">
@@ -51,5 +51,6 @@
   {% endfor %}
   </tbody>
 </table>
-<p class="muted">改值只动数据，不动生效键与供数范围；改动后应到定键工作台复验，失败则沿用原键和供数范围。</p>
+<p class="muted">改值只动数据，不动生效键与供数范围；改动后应到定键工作台复验，失败则沿用原键和供数范围。
+  本页在列改名前打开的旧表单，下拉里仍是原列名，直接提交也会改到同一个字段。</p>
 {% endblock %}

@@ -10,7 +10,7 @@
     <h2><a href="{{ url_for('station', station_id=station.id) }}">{{ station.name }}</a></h2>
     <p class="muted">表头：{{ station.headers|join('、') }}</p>
     <p>在库 {{ station.released }} 行 · 待核 {{ station.pending }} 行</p>
-    <p>生效键：{% if station.active %}<code>{{ station.active.columns|join(' + ') }}</code>{% else %}<em>未定</em>{% endif %}</p>
+    <p>生效键：{% if station.active %}<code>{{ station.active.columns|curcols(station.id)|join(' + ') }}</code>{% else %}<em>未定</em>{% endif %}</p>
     <p><a class="button" href="{{ url_for('key_lab', station_id=station.id) }}">定键工作台</a>
        <a class="button ghost" href="{{ url_for('query', station_id=station.id) }}">按键查询</a></p>
   </article>

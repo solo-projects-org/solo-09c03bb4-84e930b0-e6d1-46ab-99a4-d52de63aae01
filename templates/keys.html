@@ -7,13 +7,13 @@
 <div class="stats">
   <div class="card">
     <h3>生效键</h3>
-    {% if active %}<code>{{ active.columns|join(' + ') }}</code>
+    {% if active %}<code>{{ active.columns|curcols(station.id)|join(' + ') }}</code>
     {% else %}<em>未定</em>{% endif %}
   </div>
   <div class="card">
     <h3>候选键</h3>
     {% if proposed %}
-      <code>{{ proposed.columns|join(' + ') }}</code>
+      <code>{{ proposed.columns|curcols(station.id)|join(' + ') }}</code>
       <p class="muted">未切换；查询收批仍按原键。</p>
       <form method="post" action="{{ url_for('activate_key', station_id=station.id) }}" class="inline">
         <button type="submit">验数并切换</button>
@@ -122,7 +122,8 @@
   {% for ks in keysets %}
     <tr>
       <td>{{ ks.id }}</td>
-      <td><code>{{ ks.columns|join(' + ') }}</code></td>
+      <td><code>{{ ks.columns|curcols(station.id)|join(' + ') }}</code>
+        <span class="small muted">（建键名：{{ ks.columns|join(' + ') }}）</span></td>
       <td>{{ {'active': '生效', 'proposed': '候选', 'retired': '已退役'}[ks.status] }}</td>
       <td class="small">{{ ks.created_at }} / {{ ks.activated_at or '—' }} / {{ ks.retired_at or '—' }}</td>
     </tr>

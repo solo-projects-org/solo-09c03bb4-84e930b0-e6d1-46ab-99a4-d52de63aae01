@@ -24,6 +24,14 @@ def create_app(test_config=None):
         app.config.update(test_config)
     app.teardown_appcontext(db.close_db)
 
+    @app.template_filter("curcols")
+    def curcols_filter(names, station_id):
+        """Render a keyset's snapshot column names under current names."""
+        try:
+            return db.display_names(station_id, names or [])
+        except Exception:  # pragma: no cover - defensive rendering fallback
+            return list(names or [])
+
     with app.app_context():
         db.init_db(seed=app.config.get("SEED_DEMO", True))
 
@@ -70,8 +78,54 @@ def create_app(test_config=None):
             proposed=db.proposed_keyset(station_id),
             batches=db.list_batches(station_id),
             keysets=db.list_keysets(station_id),
+            header_versions=db.list_header_versions(station_id),
             events=db.list_events(station_id, limit=12),
         )
+
+    @app.post("/station/<int:station_id>/rename-column")
+    @app.post("/station/<int:station_id>/columns/rename")
+    def rename_column(station_id):
+        station = station_or_404(station_id)
+        if station is None:
+            return "站点不存在", 404
+        # The UI posts form fields; scripted/JSON clients may post JSON.
+        # Accept the canonical field names plus a few obvious aliases.
+        payload = request.get_json(silent=True) or {}
+
+        def pick(*keys):
+            for key in keys:
+                value = request.form.get(key)
+                if value is not None and value != "":
+                    return value
+                value = payload.get(key)
+                if value is not None and value != "":
+                    return str(value)
+            return ""
+
+        column = pick("column", "old_name", "name")
+        new_name = pick("new_name", "new", "to")
+        note = request.form.get("note") or payload.get("note", "") or ""
+        try:
+            result = db.rename_column(station_id, column, new_name, note)
+        except ValueError as exc:
+            if request.is_json:
+                return {"ok": False, "error": str(exc)}, 400
+            flash(str(exc), "error")
+        else:
+            if request.is_json:
+                return {"ok": True, **result}, 200
+            if result["reverted"]:
+                flash("已把该列改回曾用名「%s」（表头 v%d）；同一字段的新旧模板"
+                      "继续按同一套字段收批。" % (result["new_name"],
+                                                 result["version_no"]), "ok")
+            else:
+                flash("第 %d 列已由「%s」改名为「%s」，发布表头版本 v%d。"
+                      "旧模板仍可按历史表头上传；改名前打开的查询/改单表单"
+                      "仍可按原字段提交。" % (
+                          result["headers"].index(result["new_name"]) + 1,
+                          result["old_name"], result["new_name"],
+                          result["version_no"]), "ok")
+        return redirect(url_for("station", station_id=station_id, _anchor="rename"))
 
     @app.post("/station/<int:station_id>/import")
     def import_batch(station_id):
@@ -94,13 +148,23 @@ def create_app(test_config=None):
             flash("CSV 为空。", "error")
             return redirect(url_for("station", station_id=station_id))
         headers = [h.strip() for h in rows[0]]
-        if headers != station["headers"]:
-            flash("表头与站点不一致。站点表头：%s" % "、".join(station["headers"]),
-                  "error")
+        matched_version = db.match_header_version(station_id, headers)
+        if matched_version is None:
+            versions = db.list_header_versions(station_id)
+            accepted = "；".join(
+                "v%d：%s" % (v["version_no"], "、".join(v["headers"]))
+                for v in versions)
+            flash(
+                "表头的列名和顺序须完整匹配本站曾生效的某一版表头，本文件整批拒收。"
+                "本站可接受的表头版本——%s；当前表头：%s。" % (
+                    accepted, "、".join(station["headers"])),
+                "error")
             return redirect(url_for("station", station_id=station_id))
         cells = [r for r in rows[1:] if any(c.strip() for c in r)]
         try:
-            result = db.import_batch(station_id, upload.filename, batch_id, cells)
+            result = db.import_batch(
+                station_id, upload.filename, batch_id, cells,
+                matched_headers=matched_version["headers"])
         except ValueError as exc:
             flash(str(exc), "error")
             return redirect(url_for("station", station_id=station_id))
@@ -215,25 +279,45 @@ def create_app(test_config=None):
             active = db.active_keyset(station_id)
             selected_id = active["id"] if active else None
         selected = db.get_keyset(selected_id) if selected_id else None
+        fields = db.keyset_fields(station_id, selected) if selected else []
+        # ``values`` is keyed by the *current* display name for re-rendering
+        # the new form; ``snapshot_values`` uses the keyset's stored names so
+        # the persistence layer stays the stable contract.  Every alias of
+        # a field is accepted, which is what lets a form opened before a
+        # rename keep submitting the old field labels.
         values = {}
+        snapshot_values = {}
         include_pending = request.values.get("include_pending") == "1"
         matches = None
         error = None
         if selected is not None:
-            for column in selected["columns"]:
-                values[column] = request.form.get(
-                    "k_" + column, request.args.get("k_" + column, ""))
+            for field in fields:
+                raw = ""
+                for alias in field["aliases"]:
+                    candidate = request.values.get("k_" + alias)
+                    if candidate is not None and candidate.strip() != "":
+                        raw = candidate
+                        break
+                values[field["current"]] = raw
+                snapshot_values[field["snapshot"]] = raw
             if request.method == "POST":
                 try:
                     matches, _ = db.find_rows_by_key(
-                        station_id, selected["id"], values,
+                        station_id, selected["id"], snapshot_values,
                         include_pending=include_pending,
                     )
+                    for record in matches:
+                        record["view"] = {
+                            field["current"]: (
+                                record["data"].get(str(field["column_id"]))
+                                if field["column_id"] is not None else None)
+                            for field in fields
+                        }
                 except ValueError as exc:
                     error = str(exc)
         return render_template(
             "query.html", station=station, keysets=keysets,
-            selected=selected, values=values, matches=matches,
+            selected=selected, fields=fields, values=values, matches=matches,
             error=error, include_pending=include_pending,
         )
 
@@ -246,6 +330,12 @@ def create_app(test_config=None):
         columns = active["columns"] if active else []
         problems = db.key_problems(station_id, columns) if columns else []
         records = db.collect_rows(station_id)
+        layout = db.column_layout(station_id)
+        for record in records:
+            record["view"] = {
+                column["current"]: record["data"].get(str(column["id"]))
+                for column in layout["columns"]
+            }
         return render_template(
             "rows.html", station=station, active=active,
             problems=problems, records=records,
